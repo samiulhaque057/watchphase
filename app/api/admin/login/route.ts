@@ -1,6 +1,6 @@
 import { timingSafeEqual } from "crypto";
 import { cookies } from "next/headers";
-import { NextResponse } from "next/server";
+import { jsonResponse } from "@/lib/security-headers";
 import { z } from "zod";
 import {
   adminCookieOptions,
@@ -30,18 +30,18 @@ export async function POST(request: Request) {
     const json = (await request.json()) as unknown;
     const parsed = bodySchema.safeParse(json);
     if (!parsed.success) {
-      return NextResponse.json({ error: "Invalid payload" }, { status: 400 });
+      return jsonResponse({ error: "Invalid payload" }, { status: 400 });
     }
 
     if (!verifyPassword(parsed.data.password)) {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+      return jsonResponse({ error: "Forbidden" }, { status: 403 });
     }
 
     let token: string;
     try {
       token = await createAdminSessionToken();
     } catch {
-      return NextResponse.json(
+      return jsonResponse(
         { error: "Server misconfigured (ADMIN_SESSION_SECRET)" },
         { status: 500 },
       );
@@ -49,8 +49,8 @@ export async function POST(request: Request) {
 
     const cookieStore = await cookies();
     cookieStore.set(COOKIE_NAME, token, adminCookieOptions());
-    return NextResponse.json({ ok: true });
+    return jsonResponse({ ok: true });
   } catch {
-    return NextResponse.json({ error: "Bad request" }, { status: 400 });
+    return jsonResponse({ error: "Bad request" }, { status: 400 });
   }
 }

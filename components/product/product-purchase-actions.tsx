@@ -14,6 +14,7 @@ import {
   variationLabelForSku,
   type CatalogProduct,
 } from "@/lib/catalog";
+import { createGTMItem, trackAddToCart } from "@/lib/gtm";
 import { CART_LINE_MAX_QTY } from "@/lib/cart-types";
 import { useCart } from "@/components/cart/cart-context";
 
@@ -81,6 +82,19 @@ export function ProductPurchaseActions({
     if (soldOut) {
       return;
     }
+    void (async () => {
+      await trackAddToCart([
+        createGTMItem({
+          itemId: selectedSku,
+          itemName: product.name,
+          priceCents: product.priceCents,
+          quantity,
+          brand: product.brand,
+          category: product.listingCategory.label,
+          variant: variationLabel,
+        }),
+      ]);
+    })();
     addFromProductSelection(product, selectedSku, quantity);
     const labelSuffix = variationLabel ? ` (${variationLabel})` : "";
     setAck(`Added ${shortAck(product.name)}${labelSuffix}`);
@@ -100,7 +114,7 @@ export function ProductPurchaseActions({
     : "w-full border border-black bg-white py-3.5 text-xs font-semibold uppercase tracking-[0.18em] text-black transition hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black focus-visible:ring-offset-2";
 
   return (
-    <div className="flex w-full flex-col gap-6">
+    <div className="flex w-full flex-col gap-4 md:gap-6">
       {hasVariants ? (
         <div>
           <p

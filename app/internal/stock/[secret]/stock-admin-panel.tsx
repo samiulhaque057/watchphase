@@ -5,10 +5,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatOrderDate, formatOrderDateCompact } from "@/lib/format-order-date";
 import { formatTakaFromCents } from "@/lib/format-taka";
 import type { SerializedAdminOrder } from "@/lib/get-orders-for-admin";
+
+type AdminOrderLineItem = SerializedAdminOrder["items"][number];
 import {
   DEFAULT_FOOTER_TAGLINE,
   type FooterBarPayload,
 } from "@/lib/footer-bar-settings";
+import { CATEGORY_FEATURED_MAX } from "@/lib/category-featured-constants";
 import { MAX_PRODUCT_GALLERY_IMAGES } from "@/lib/product-gallery-images";
 
 const ORDER_STATUSES = [
@@ -47,6 +50,26 @@ type ListedListingCategory = {
   sortOrder: number;
   productCount: number;
 };
+
+type CategoryFeaturedProductOption = {
+  id: string;
+  slug: string;
+  name: string;
+  imageUrl: string;
+  brand: string;
+};
+
+type CategoryFeaturedEditorState = {
+  categoryId: string;
+  categoryLabel: string;
+  categorySlug: string;
+  slotProductIds: string[];
+  products: CategoryFeaturedProductOption[];
+};
+
+function emptyFeaturedSlots(): string[] {
+  return Array.from({ length: CATEGORY_FEATURED_MAX }, () => "");
+}
 
 type ListedUploadFile = {
   filename: string;
@@ -122,8 +145,8 @@ function csvEscapeCell(value: string): string {
 
 function ordersToCsvContent(ordersList: SerializedAdminOrder[]): string {
   const header = [
-    "Order number",
     "Reference number",
+    "List position",
     "Created (ISO)",
     "Status",
     "First name",
@@ -141,16 +164,16 @@ function ordersToCsvContent(ordersList: SerializedAdminOrder[]): string {
     "Total (Tk)",
     "Items summary",
   ];
-  const dataRows = ordersList.map((order) => {
+  const dataRows = ordersList.map((order, index) => {
     const itemsSummary = order.items
       .map(
-        (item) =>
+        (item: AdminOrderLineItem) =>
           `${item.productName} ×${item.quantity} @ Tk ${(item.unitPriceCents / 100).toFixed(2)}`,
       )
       .join(" | ");
     return [
-      order.orderNumber,
-      order.referenceNumber ?? order.orderNumber,
+      orderCustomerReference(order),
+      adminPanelOrderSequence(index, ordersList.length),
       order.createdAt,
       order.status,
       order.customerFirstName,
@@ -207,6 +230,32 @@ function writeOrdersTabLastVisitedMs(timestampMs: number): void {
     ORDERS_TAB_LAST_VISITED_LS,
     String(timestampMs),
   );
+}
+
+function isOrderUnseen(
+  order: SerializedAdminOrder,
+  lastVisitedMs: number | null,
+): boolean {
+  if (lastVisitedMs === null) {
+    return false;
+  }
+  return orderCreatedAtMs(order.createdAt) > lastVisitedMs;
+}
+
+/** Customer-facing order reference (7-digit ref, not DB autoincrement). */
+function orderCustomerReference(order: SerializedAdminOrder): number {
+  return order.referenceNumber ?? order.orderNumber;
+}
+
+/**
+ * Position in the admin list (1 = oldest visible, N = newest).
+ * Renumbers when orders are deleted; not the database `orderNumber`.
+ */
+function adminPanelOrderSequence(
+  indexInFilteredList: number,
+  totalFiltered: number,
+): number {
+  return totalFiltered - indexInFilteredList;
 }
 
 /** Primary line item thumbnail + label for compact order rows. */
@@ -347,6 +396,10 @@ export function StockAdminPanel({
   const [categorySubmitMessage, setCategorySubmitMessage] = useState<
     string | null
   >(null);
+  const [featuredEditor, setFeaturedEditor] =
+    useState<CategoryFeaturedEditorState | null>(null);
+  const [featuredBusy, setFeaturedBusy] = useState(false);
+  const [featuredMessage, setFeaturedMessage] = useState<string | null>(null);
   const [editingProductId, setEditingProductId] = useState<string | null>(null);
   const [uploadFiles, setUploadFiles] = useState<ListedUploadFile[]>([]);
   const [uploadsError, setUploadsError] = useState<string | null>(null);
@@ -381,6 +434,10 @@ export function StockAdminPanel({
   const [blogMediaPickerOpen, setBlogMediaPickerOpen] = useState(false);
   const [dragHeroSlotIndex, setDragHeroSlotIndex] = useState<number | null>(null);
   const [expandedOrderId, setExpandedOrderId] = useState<string | null>(null);
+  const [selectedOrderIds, setSelectedOrderIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [ordersBulkBusy, setOrdersBulkBusy] = useState(false);
   const [ordersDateFrom, setOrdersDateFrom] = useState("");
   const [ordersDateTo, setOrdersDateTo] = useState("");
   const [ordersTabLastVisitedMs, setOrdersTabLastVisitedMs] = useState<
@@ -467,6 +524,26 @@ export function StockAdminPanel({
       return true;
     });
   }, [orders, ordersDateFrom, ordersDateTo]);
+
+  const filteredUnseenCount = useMemo(
+    () =>
+      filteredOrders.filter((order) =>
+        isOrderUnseen(order, ordersTabLastVisitedMs),
+      ).length,
+    [filteredOrders, ordersTabLastVisitedMs],
+  );
+
+  const allFilteredOrdersSelected =
+    filteredOrders.length > 0 &&
+    filteredOrders.every((order) => selectedOrderIds.has(order.id));
+
+  useEffect(() => {
+    setSelectedOrderIds((prev) => {
+      const valid = new Set(filteredOrders.map((order) => order.id));
+      const next = new Set([...prev].filter((id) => valid.has(id)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [filteredOrders]);
 
   useEffect(() => {
     if (
@@ -1098,28 +1175,100 @@ export function StockAdminPanel({
     await loadOrders();
   };
 
-  const deleteOrder = async (order: SerializedAdminOrder) => {
+  const markOrderAsRead = useCallback((order: SerializedAdminOrder) => {
+    const orderMs = orderCreatedAtMs(order.createdAt);
+    setOrdersTabLastVisitedMs((prev) => {
+      const next = prev === null ? orderMs : Math.max(prev, orderMs);
+      writeOrdersTabLastVisitedMs(next);
+      return next;
+    });
+  }, []);
+
+  const markAllOrdersAsRead = useCallback(() => {
+    const now = Date.now();
+    writeOrdersTabLastVisitedMs(now);
+    setOrdersTabLastVisitedMs(now);
+  }, []);
+
+  const toggleOrderSelected = (orderId: string, selected: boolean) => {
+    setSelectedOrderIds((prev) => {
+      const next = new Set(prev);
+      if (selected) {
+        next.add(orderId);
+      } else {
+        next.delete(orderId);
+      }
+      return next;
+    });
+  };
+
+  const toggleSelectAllFilteredOrders = () => {
+    if (allFilteredOrdersSelected) {
+      setSelectedOrderIds((prev) => {
+        const next = new Set(prev);
+        for (const order of filteredOrders) {
+          next.delete(order.id);
+        }
+        return next;
+      });
+      return;
+    }
+    setSelectedOrderIds((prev) => {
+      const next = new Set(prev);
+      for (const order of filteredOrders) {
+        next.add(order.id);
+      }
+      return next;
+    });
+  };
+
+  const bulkDeleteOrders = async (ids: string[], label: string) => {
+    if (ids.length === 0) {
+      return;
+    }
     if (
       !globalThis.confirm(
-        `Permanently delete order #${order.orderNumber}? Customer and line-item data will be removed. This cannot be undone.`,
+        `Permanently delete ${label}? Customer and line-item data will be removed. This cannot be undone.`,
       )
     ) {
       return;
     }
+    setOrdersBulkBusy(true);
     try {
-      const response = await fetch(`/api/admin/orders/${order.id}`, {
+      const response = await fetch("/api/admin/orders", {
         method: "DELETE",
+        headers: { "Content-Type": "application/json" },
         credentials: "include",
+        body: JSON.stringify({ orderIds: ids }),
       });
       if (!response.ok) {
-        setOrdersError("Could not delete order.");
+        setOrdersError("Could not delete order(s).");
         return;
       }
       setOrdersError(null);
+      setSelectedOrderIds((prev) => {
+        const next = new Set(prev);
+        for (const id of ids) {
+          next.delete(id);
+        }
+        return next;
+      });
+      if (expandedOrderId && ids.includes(expandedOrderId)) {
+        setExpandedOrderId(null);
+      }
       await loadOrders();
     } catch {
-      setOrdersError("Could not delete order.");
+      setOrdersError("Could not delete order(s).");
+    } finally {
+      setOrdersBulkBusy(false);
     }
+  };
+
+  const deleteOrder = async (order: SerializedAdminOrder) => {
+    await bulkDeleteOrders(
+      [order.id],
+      `order #${orderCustomerReference(order)}`,
+    );
   };
 
   const handleAddListingCategory = async (event: React.FormEvent) => {
@@ -1221,6 +1370,108 @@ export function StockAdminPanel({
     setEditingCategoryId(category.id);
     setEditingCategoryLabel(category.label);
     setCategorySubmitMessage(null);
+  };
+
+  const openCategoryFeaturedEditor = async (category: ListedListingCategory) => {
+    setFeaturedMessage(null);
+    setFeaturedBusy(true);
+    if (featuredEditor?.categoryId === category.id) {
+      setFeaturedEditor(null);
+      setFeaturedBusy(false);
+      return;
+    }
+    try {
+      const response = await fetch(
+        `/api/admin/listing-categories/${category.id}/featured`,
+        { credentials: "include" },
+      );
+      const data = (await response.json().catch(() => ({}))) as {
+        error?: string;
+        featured?: Array<{
+          rank: number;
+          product: CategoryFeaturedProductOption;
+        }>;
+        products?: CategoryFeaturedProductOption[];
+      };
+      if (!response.ok) {
+        setFeaturedMessage(
+          typeof data.error === "string"
+            ? data.error
+            : "Could not load top listings.",
+        );
+        return;
+      }
+      const slots = emptyFeaturedSlots();
+      for (const row of data.featured ?? []) {
+        if (row.rank >= 1 && row.rank <= CATEGORY_FEATURED_MAX) {
+          slots[row.rank - 1] = row.product.id;
+        }
+      }
+      setFeaturedEditor({
+        categoryId: category.id,
+        categoryLabel: category.label,
+        categorySlug: category.slug,
+        slotProductIds: slots,
+        products: data.products ?? [],
+      });
+    } catch {
+      setFeaturedMessage("Could not load top listings.");
+    } finally {
+      setFeaturedBusy(false);
+    }
+  };
+
+  const setFeaturedSlotProduct = (slotIndex: number, productId: string) => {
+    setFeaturedEditor((prev) => {
+      if (!prev) {
+        return prev;
+      }
+      const next = [...prev.slotProductIds];
+      next[slotIndex] = productId;
+      return { ...prev, slotProductIds: next };
+    });
+  };
+
+  const saveCategoryFeatured = async () => {
+    if (!featuredEditor) {
+      return;
+    }
+    const productIds = featuredEditor.slotProductIds.filter(
+      (id) => id.trim() !== "",
+    );
+    setFeaturedBusy(true);
+    setFeaturedMessage(null);
+    try {
+      const response = await fetch(
+        `/api/admin/listing-categories/${featuredEditor.categoryId}/featured`,
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          credentials: "include",
+          body: JSON.stringify({ productIds }),
+        },
+      );
+      const data = (await response.json().catch(() => ({}))) as {
+        error?: string;
+      };
+      if (!response.ok) {
+        setFeaturedMessage(
+          typeof data.error === "string"
+            ? data.error
+            : "Could not save top listings.",
+        );
+        return;
+      }
+      setFeaturedMessage(
+        productIds.length === 0
+          ? "Top listings cleared. Category uses default sort."
+          : `Saved ${productIds.length} top listing${productIds.length === 1 ? "" : "s"} for /${featuredEditor.categorySlug}/.`,
+      );
+    } catch {
+      setFeaturedMessage("Could not save top listings.");
+    } finally {
+      setFeaturedBusy(false);
+    }
   };
 
   const saveEditListingCategory = async (categoryId: string) => {
@@ -1938,13 +2189,87 @@ export function StockAdminPanel({
                     No orders match the selected dates.
                   </p>
                 ) : (
-                  <ul className="divide-y divide-gray-200 border border-gray-200 bg-white">
-                    {filteredOrders.map((order) => {
+                  <>
+                    <div className="mb-4 flex flex-wrap items-center gap-2 border border-gray-200 bg-[#fafafa] px-3 py-3">
+                      <label className="flex cursor-pointer items-center gap-2 pr-2 text-[10px] font-bold uppercase tracking-[0.12em] text-black/70">
+                        <input
+                          type="checkbox"
+                          checked={allFilteredOrdersSelected}
+                          disabled={ordersBulkBusy}
+                          onChange={toggleSelectAllFilteredOrders}
+                          aria-label="Select all filtered orders"
+                          className="h-4 w-4 shrink-0 accent-black"
+                        />
+                        Select all ({filteredOrders.length})
+                      </label>
+                      <button
+                        type="button"
+                        disabled={ordersBulkBusy || filteredUnseenCount === 0}
+                        onClick={markAllOrdersAsRead}
+                        className="border border-gray-300 bg-white px-3 py-2 text-[10px] font-bold uppercase tracking-[0.14em] text-black transition hover:border-black disabled:cursor-not-allowed disabled:text-black/35"
+                      >
+                        Mark all read
+                        {filteredUnseenCount > 0
+                          ? ` (${filteredUnseenCount})`
+                          : ""}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={ordersBulkBusy || selectedOrderIds.size === 0}
+                        onClick={() =>
+                          void bulkDeleteOrders(
+                            [...selectedOrderIds],
+                            `${selectedOrderIds.size} selected order(s)`,
+                          )
+                        }
+                        className="border border-red-200 bg-white px-3 py-2 text-[10px] font-bold uppercase tracking-[0.14em] text-red-800 transition hover:border-red-400 disabled:cursor-not-allowed disabled:border-gray-200 disabled:text-black/35"
+                      >
+                        Delete selected ({selectedOrderIds.size})
+                      </button>
+                      <button
+                        type="button"
+                        disabled={ordersBulkBusy}
+                        onClick={() =>
+                          void bulkDeleteOrders(
+                            filteredOrders.map((order) => order.id),
+                            `all ${filteredOrders.length} filtered order(s)`,
+                          )
+                        }
+                        className="border border-red-300 bg-red-50 px-3 py-2 text-[10px] font-bold uppercase tracking-[0.14em] text-red-900 transition hover:border-red-500 disabled:cursor-not-allowed disabled:border-gray-200 disabled:bg-gray-100 disabled:text-black/35"
+                      >
+                        Delete all ({filteredOrders.length})
+                      </button>
+                    </div>
+                    <ul className="divide-y divide-gray-200 border border-gray-200 bg-white">
+                    {filteredOrders.map((order, index) => {
                       const expanded = expandedOrderId === order.id;
+                      const unseen = isOrderUnseen(order, ordersTabLastVisitedMs);
                       const statusLabel = order.status.replace(/_/g, " ");
                       const primaryProduct = summarizePrimaryProduct(order);
+                      const customerRef = orderCustomerReference(order);
+                      const panelSequence = adminPanelOrderSequence(
+                        index,
+                        filteredOrders.length,
+                      );
                       return (
-                        <li key={order.id}>
+                        <li
+                          key={order.id}
+                          className={unseen ? "bg-amber-50/50" : undefined}
+                        >
+                          <div className="flex flex-wrap items-stretch gap-x-2 gap-y-2 px-2 py-2 sm:flex-nowrap sm:items-center">
+                            <input
+                              type="checkbox"
+                              checked={selectedOrderIds.has(order.id)}
+                              disabled={ordersBulkBusy}
+                              onChange={(event) =>
+                                toggleOrderSelected(
+                                  order.id,
+                                  event.target.checked,
+                                )
+                              }
+                              aria-label={`Select order ${customerRef}`}
+                              className="mt-2 h-4 w-4 shrink-0 accent-black sm:mt-0"
+                            />
                           <button
                             type="button"
                             id={`order-summary-${order.id}`}
@@ -1953,14 +2278,24 @@ export function StockAdminPanel({
                             onClick={() =>
                               setExpandedOrderId(expanded ? null : order.id)
                             }
-                            className="flex w-full flex-wrap items-center gap-x-3 gap-y-2 px-3 py-3 text-left transition hover:bg-gray-50 focus-visible:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black focus-visible:ring-inset sm:flex-nowrap sm:items-center sm:gap-x-4"
+                            className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-2 px-1 py-2 text-left transition hover:bg-gray-50 focus-visible:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black focus-visible:ring-inset sm:flex-nowrap sm:items-center sm:gap-x-4"
                           >
                             <span className="flex shrink-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                              {unseen ? (
+                                <span className="rounded bg-amber-200 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-[0.14em] text-amber-950">
+                                  New
+                                </span>
+                              ) : null}
                               <span className="font-mono text-sm font-semibold">
-                                #{order.orderNumber}
+                                #{customerRef}
                               </span>
                               <span className="font-mono text-[11px] text-black/45">
-                                Ref #{order.referenceNumber ?? order.orderNumber}
+                                #{panelSequence}
+                                <span className="sr-only">
+                                  {" "}
+                                  (list position {panelSequence} of{" "}
+                                  {filteredOrders.length})
+                                </span>
                               </span>
                               <span className="text-xs text-black/55">
                                 {formatOrderDateCompact(order.createdAt)}
@@ -2010,6 +2345,28 @@ export function StockAdminPanel({
                               </span>
                             </span>
                           </button>
+                            <div className="flex shrink-0 flex-wrap items-center gap-2 self-center px-1">
+                              {unseen ? (
+                                <button
+                                  type="button"
+                                  disabled={ordersBulkBusy}
+                                  onClick={() => markOrderAsRead(order)}
+                                  className="border border-amber-300 bg-white px-2.5 py-2 text-[10px] font-bold uppercase tracking-[0.12em] text-amber-950 hover:border-amber-500 disabled:cursor-not-allowed disabled:text-black/35"
+                                >
+                                  Mark read
+                                </button>
+                              ) : null}
+                              <button
+                                type="button"
+                                disabled={ordersBulkBusy}
+                                onClick={() => void deleteOrder(order)}
+                                className="border border-red-200 bg-white px-2.5 py-2 text-[10px] font-bold uppercase tracking-[0.12em] text-red-800 hover:border-red-400 disabled:cursor-not-allowed disabled:text-black/35"
+                                aria-label={`Delete order ${customerRef}`}
+                              >
+                                Delete
+                              </button>
+                            </div>
+                          </div>
                           {expanded ? (
                             <div
                               id={`order-details-${order.id}`}
@@ -2020,10 +2377,13 @@ export function StockAdminPanel({
                               <div className="flex flex-wrap items-start justify-between gap-4 border-b border-gray-200 pb-4">
                                 <div>
                                   <p className="font-mono text-base font-semibold">
-                                    #{order.orderNumber}
+                                    #{customerRef}
                                   </p>
                                   <p className="mt-1 font-mono text-xs text-black/55">
-                                    Ref #{order.referenceNumber ?? order.orderNumber}
+                                    #{panelSequence}{" "}
+                                    <span className="text-black/40">
+                                      of {filteredOrders.length}
+                                    </span>
                                   </p>
                                   <p className="mt-1 text-xs uppercase tracking-[0.15em] text-black/50">
                                     Placed{" "}
@@ -2035,12 +2395,12 @@ export function StockAdminPanel({
                                     htmlFor={`order-status-${order.id}`}
                                     className="sr-only"
                                   >
-                                    Order status #{order.orderNumber}
+                                    Order status #{customerRef}
                                   </label>
                                   <select
                                     id={`order-status-${order.id}`}
                                     value={order.status}
-                                    aria-label={`Status for order ${order.orderNumber}`}
+                                    aria-label={`Status for order ${customerRef}`}
                                     className="border border-gray-300 bg-white px-3 py-2 text-xs font-semibold uppercase tracking-[0.12em]"
                                     onChange={(event) =>
                                       patchOrderStatus(
@@ -2059,7 +2419,7 @@ export function StockAdminPanel({
                                     type="button"
                                     onClick={() => deleteOrder(order)}
                                     className="border border-red-200 bg-white px-3 py-2 text-xs font-bold uppercase tracking-[0.15em] text-red-800 hover:border-red-400"
-                                    aria-label={`Delete order ${order.orderNumber}`}
+                                    aria-label={`Delete order ${customerRef}`}
                                   >
                                     Delete order
                                   </button>
@@ -2121,7 +2481,7 @@ export function StockAdminPanel({
                                   Line items
                                 </p>
                                 <ul className="space-y-4">
-                                  {order.items.map((item, lineIdx) => (
+                                  {order.items.map((item: AdminOrderLineItem, lineIdx: number) => (
                                     <li
                                       key={`${order.id}-${lineIdx}-${item.sku}`}
                                       className="flex gap-4 border border-gray-100 bg-white p-3"
@@ -2165,6 +2525,7 @@ export function StockAdminPanel({
                       );
                     })}
                   </ul>
+                  </>
                 )}
               </>
             )}
@@ -2182,9 +2543,16 @@ export function StockAdminPanel({
             <p className="mt-2 text-sm text-black/60">
               Each category becomes a collection page such as{" "}
               <span className="font-mono text-black/75">/mens-watch</span> and
-              appears in the site header. Remove is only allowed when no products
-              use the category.
+              appears in the site header. Use{" "}
+              <span className="font-semibold text-black/75">Top 10</span> to pin
+              up to ten products at the top of that collection (order 1 shows
+              first). Remove is only allowed when no products use the category.
             </p>
+            {featuredMessage ? (
+              <p className="mt-4 text-sm text-black/70" role="status">
+                {featuredMessage}
+              </p>
+            ) : null}
             {categorySubmitMessage ? (
               <p className="mt-4 text-sm text-black/70" role="status">
                 {categorySubmitMessage}
@@ -2272,8 +2640,9 @@ export function StockAdminPanel({
                   {listingCategories.map((category) => (
                     <li
                       key={category.id}
-                      className="flex flex-wrap items-center justify-between gap-3 px-4 py-4"
+                      className="px-4 py-4"
                     >
+                      <div className="flex flex-wrap items-center justify-between gap-3">
                       <div className="min-w-0 flex-1">
                         {editingCategoryId === category.id ? (
                           <div className="max-w-md">
@@ -2338,6 +2707,24 @@ export function StockAdminPanel({
                             </button>
                             <button
                               type="button"
+                              disabled={featuredBusy}
+                              onClick={() =>
+                                void openCategoryFeaturedEditor(category)
+                              }
+                              className={`border px-4 py-2 text-xs font-bold uppercase tracking-[0.15em] ${
+                                featuredEditor?.categoryId === category.id
+                                  ? "border-black bg-black text-white"
+                                  : "border-gray-300 bg-white hover:border-black"
+                              }`}
+                              aria-label={`Choose top 10 products for ${category.label}`}
+                              aria-expanded={
+                                featuredEditor?.categoryId === category.id
+                              }
+                            >
+                              Top 10
+                            </button>
+                            <button
+                              type="button"
                               disabled={category.productCount > 0}
                               onClick={() => handleDeleteListingCategory(category)}
                               className="border border-red-200 bg-white px-4 py-2 text-xs font-bold uppercase tracking-[0.15em] text-red-800 hover:border-red-400 disabled:cursor-not-allowed disabled:border-gray-200 disabled:text-black/30"
@@ -2348,6 +2735,104 @@ export function StockAdminPanel({
                           </>
                         )}
                       </div>
+                      </div>
+                      {featuredEditor?.categoryId === category.id ? (
+                        <div className="mt-4 border border-gray-200 bg-[#fafafa] p-4">
+                          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-black/55">
+                            Top 10 on /{featuredEditor.categorySlug}/
+                          </p>
+                          <p className="mt-2 text-sm text-black/60">
+                            Position 1 appears first on the collection page.
+                            Remaining products follow by newest update.
+                          </p>
+                          {featuredEditor.products.length === 0 ? (
+                            <p className="mt-4 text-sm text-black/55">
+                              No products in this category yet. Assign products
+                              to this category first.
+                            </p>
+                          ) : (
+                            <ol className="mt-4 space-y-3">
+                              {featuredEditor.slotProductIds.map(
+                                (selectedId, slotIndex) => {
+                                  const taken = new Set(
+                                    featuredEditor.slotProductIds.filter(
+                                      (id, i) => id && i !== slotIndex,
+                                    ),
+                                  );
+                                  return (
+                                    <li
+                                      key={`featured-slot-${slotIndex}`}
+                                      className="flex flex-wrap items-center gap-3"
+                                    >
+                                      <span className="w-8 shrink-0 font-mono text-sm font-semibold text-black/50">
+                                        {slotIndex + 1}.
+                                      </span>
+                                      <select
+                                        value={selectedId}
+                                        disabled={featuredBusy}
+                                        onChange={(event) =>
+                                          setFeaturedSlotProduct(
+                                            slotIndex,
+                                            event.target.value,
+                                          )
+                                        }
+                                        className="min-w-[12rem] flex-1 border border-gray-300 bg-white px-3 py-2 text-sm"
+                                        aria-label={`Top listing slot ${slotIndex + 1} for ${category.label}`}
+                                      >
+                                        <option value="">— Empty —</option>
+                                        {featuredEditor.products.map((p) => (
+                                          <option
+                                            key={p.id}
+                                            value={p.id}
+                                            disabled={taken.has(p.id)}
+                                          >
+                                            {p.name} ({p.brand})
+                                          </option>
+                                        ))}
+                                      </select>
+                                    </li>
+                                  );
+                                },
+                              )}
+                            </ol>
+                          )}
+                          <div className="mt-5 flex flex-wrap gap-2">
+                            <button
+                              type="button"
+                              disabled={featuredBusy}
+                              onClick={() => void saveCategoryFeatured()}
+                              className="border border-black bg-black px-4 py-2 text-xs font-bold uppercase tracking-[0.15em] text-white hover:bg-white hover:text-black disabled:opacity-50"
+                            >
+                              {featuredBusy ? "Saving…" : "Save top 10"}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={featuredBusy}
+                              onClick={() => {
+                                setFeaturedEditor((prev) =>
+                                  prev
+                                    ? {
+                                        ...prev,
+                                        slotProductIds: emptyFeaturedSlots(),
+                                      }
+                                    : prev,
+                                );
+                              }}
+                              className="border border-gray-300 bg-white px-4 py-2 text-xs font-bold uppercase tracking-[0.15em] hover:border-black disabled:opacity-50"
+                            >
+                              Clear slots
+                            </button>
+                            <button
+                              type="button"
+                              disabled={featuredBusy}
+                              onClick={() => setFeaturedEditor(null)}
+                              className="border border-gray-300 bg-white px-4 py-2 text-xs font-bold uppercase tracking-[0.15em] hover:border-black disabled:opacity-50"
+                            >
+                              Close
+                            </button>
+                          </div>
+                        </div>
+                      ) : null}
                     </li>
                   ))}
                 </ul>

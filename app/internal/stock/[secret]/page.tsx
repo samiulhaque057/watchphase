@@ -57,6 +57,10 @@ export type AdminListedProduct = Prisma.ProductGetPayload<{
   select: typeof productListSelect;
 }>;
 
+type ListingCategoryListRow = Prisma.ListingCategoryGetPayload<{
+  select: typeof listingCategoryListSelect;
+}>;
+
 export type AdminListedListingCategory = {
   id: string;
   slug: string;
@@ -117,7 +121,8 @@ export default async function SecretStockAdminPage({
         orderBy: { updatedAt: "desc" },
         select: productListSelect,
       });
-      const listingRows = await prisma.listingCategory.findMany({
+      const listingRows: ListingCategoryListRow[] =
+        await prisma.listingCategory.findMany({
         orderBy: [{ sortOrder: "asc" }, { label: "asc" }],
         select: listingCategoryListSelect,
       });

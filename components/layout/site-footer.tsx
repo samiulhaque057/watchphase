@@ -6,7 +6,7 @@ export function SiteFooter() {
   const year = new Date().getFullYear();
 
   return (
-    <footer className="bg-white py-10">
+    <footer className="bg-white py-6 sm:py-8">
       <div className="container mx-auto px-4">
         <div
           className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-center text-xs text-gray-500"

@@ -1,5 +1,5 @@
-import { Prisma } from "@prisma/client";
-import { NextResponse } from "next/server";
+import { jsonResponse } from "@/lib/security-headers";
+import { isPrismaUniqueConstraintViolation } from "@/lib/prisma-client-error";
 import { revalidatePath } from "next/cache";
 import { createBlogPostSchema } from "@/lib/validators/admin-blog-post";
 import { prisma } from "@/lib/prisma";
@@ -18,7 +18,7 @@ export async function GET() {
       updatedAt: true,
     },
   });
-  return NextResponse.json({ posts });
+  return jsonResponse({ posts });
 }
 
 export async function POST(request: Request) {
@@ -26,12 +26,12 @@ export async function POST(request: Request) {
   try {
     json = await request.json();
   } catch {
-    return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+    return jsonResponse({ error: "Invalid JSON" }, { status: 400 });
   }
 
   const parsed = createBlogPostSchema.safeParse(json);
   if (!parsed.success) {
-    return NextResponse.json(
+    return jsonResponse(
       { error: "Validation failed", details: parsed.error.flatten() },
       { status: 400 },
     );
@@ -61,19 +61,16 @@ export async function POST(request: Request) {
     });
     revalidatePath("/");
     revalidatePath(`/blog/${post.slug}`);
-    return NextResponse.json({ post }, { status: 201 });
+    return jsonResponse({ post }, { status: 201 });
   } catch (error) {
-    if (
-      error instanceof Prisma.PrismaClientKnownRequestError &&
-      error.code === "P2002"
-    ) {
-      return NextResponse.json(
+    if (isPrismaUniqueConstraintViolation(error)) {
+      return jsonResponse(
         { error: "Slug already exists. Pick another URL slug." },
         { status: 409 },
       );
     }
     const message =
       error instanceof Error ? error.message : "Could not create post.";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return jsonResponse({ error: message }, { status: 500 });
   }
 }

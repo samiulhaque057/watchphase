@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import type { CatalogProduct } from "@/lib/catalog";
 import { useCart } from "@/components/cart/cart-context";
+import { createGTMItem, trackAddToCart } from "@/lib/gtm";
 
 type Props = {
   product: CatalogProduct;
@@ -22,6 +23,17 @@ export function AddToCartButton({ product }: Props) {
     if (soldOut) {
       return;
     }
+    void (async () => {
+      await trackAddToCart([
+        createGTMItem({
+          itemId: product.sku,
+          itemName: product.name,
+          priceCents: product.priceCents,
+          brand: product.brand,
+          category: product.listingCategory.label,
+        }),
+      ]);
+    })();
     addFromProduct(product, 1);
     setAck(`Added ${shortAck(product.name)}`);
     window.setTimeout(() => setAck(null), 3200);
@@ -86,6 +98,17 @@ export function AddToCartMiniButton({ product, className = "" }: MiniProps) {
     if (soldOut) {
       return;
     }
+    void (async () => {
+      await trackAddToCart([
+        createGTMItem({
+          itemId: product.sku,
+          itemName: product.name,
+          priceCents: product.priceCents,
+          brand: product.brand,
+          category: product.listingCategory.label,
+        }),
+      ]);
+    })();
     addFromProduct(product, 1);
     setAdded(true);
     window.setTimeout(() => setAdded(false), 2500);

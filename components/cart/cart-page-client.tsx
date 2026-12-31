@@ -2,23 +2,35 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
+import { CheckoutViewTracker } from "@/components/analytics/checkout-view-tracker";
 import { CartCheckoutForm } from "@/components/cart/cart-checkout-form";
 import { formatTakaFromCents } from "@/lib/format-taka";
 import { useCart } from "@/components/cart/cart-context";
 import { cartLineKey } from "@/lib/cart-line-key";
 import { CART_LINE_MAX_QTY } from "@/lib/cart-types";
 import type { CartLine } from "@/lib/cart-types";
+import {
+  createGTMItem,
+  centsToGTMValue,
+  trackPurchase,
+  type GTMTrackingCustomer,
+} from "@/lib/gtm";
 import { SHIPPING_METHODS, type ShippingMethod } from "@/lib/shipping-method";
 
 export function CartPageClient() {
   const { lines, setLineQuantity, removeLine } = useCart();
+  const [shippingMethod, setShippingMethod] =
+    useState<ShippingMethod>("INSIDE_DHAKA");
   const [orderPlaced, setOrderPlaced] = useState<{
+    orderNumber: number;
     referenceNumber: number;
     shippingMethod: ShippingMethod;
     lines: CartLine[];
+    trackingCustomer: GTMTrackingCustomer;
   } | null>(null);
+  const lastTrackedPurchase = useRef<number | null>(null);
 
   const activeLines = orderPlaced?.lines ?? lines;
 
@@ -28,8 +40,18 @@ export function CartPageClient() {
   );
   const shippingCents = orderPlaced
     ? SHIPPING_METHODS[orderPlaced.shippingMethod].feeCents
-    : 0;
+    : SHIPPING_METHODS[shippingMethod].feeCents;
   const dueTodayCents = subtotalCents + shippingCents;
+  const checkoutItems = lines.map((line) =>
+    createGTMItem({
+      itemId: line.sku,
+      itemName: line.name,
+      priceCents: line.priceCents,
+      quantity: line.quantity,
+      brand: line.brand,
+      variant: line.variationLabel,
+    }),
+  );
 
   useEffect(() => {
     if (!orderPlaced) return;
@@ -38,11 +60,50 @@ export function CartPageClient() {
     });
   }, [orderPlaced]);
 
+  useEffect(() => {
+    if (!orderPlaced || lastTrackedPurchase.current === orderPlaced.orderNumber) {
+      return;
+    }
+
+    lastTrackedPurchase.current = orderPlaced.orderNumber;
+    const purchaseShippingCents =
+      SHIPPING_METHODS[orderPlaced.shippingMethod].feeCents;
+
+    void (async () => {
+      await trackPurchase({
+        transactionId: String(orderPlaced.orderNumber),
+        value: centsToGTMValue(
+          orderPlaced.lines.reduce(
+            (sum, line) => sum + line.priceCents * line.quantity,
+            0,
+          ) + purchaseShippingCents,
+        ),
+        shipping: centsToGTMValue(purchaseShippingCents),
+        items: orderPlaced.lines.map((line) =>
+          createGTMItem({
+            itemId: line.sku,
+            itemName: line.name,
+            priceCents: line.priceCents,
+            quantity: line.quantity,
+            brand: line.brand,
+            variant: line.variationLabel,
+          }),
+        ),
+        customer: orderPlaced.trackingCustomer,
+      });
+    })();
+  }, [orderPlaced]);
+
   return (
-    <div className="container mx-auto px-4 py-10 lg:grid lg:grid-cols-12 lg:gap-12">
+    <div className="container mx-auto px-4 py-10">
+      <CheckoutViewTracker
+        items={checkoutItems}
+        value={centsToGTMValue(dueTodayCents)}
+        enabled={!orderPlaced && lines.length > 0}
+      />
       <section
         aria-label={orderPlaced ? "Order placed" : "Cart items"}
-        className="lg:col-span-7"
+        className="mx-auto max-w-4xl"
       >
         {orderPlaced ? (
           <div className="border border-gray-200 bg-white px-6 py-10 md:px-8 md:py-12">
@@ -177,9 +238,43 @@ export function CartPageClient() {
         ) : null}
       </section>
 
+      <section
+        aria-label="Checkout"
+        className="mx-auto mt-10 max-w-4xl border border-gray-200 bg-[#fafafa] p-6 md:p-8"
+      >
+        {!orderPlaced ? (
+          <>
+            <h3 className="text-xs font-semibold uppercase tracking-[0.2em]">
+              Checkout
+            </h3>
+            <CartCheckoutForm
+              lines={lines}
+              shippingMethod={shippingMethod}
+              onShippingMethodChange={setShippingMethod}
+              onOrderPlaced={({ orderNumber, referenceNumber, shippingMethod, trackingCustomer }) => {
+                setOrderPlaced({
+                  orderNumber,
+                  referenceNumber,
+                  shippingMethod,
+                  lines: [...lines],
+                  trackingCustomer,
+                });
+              }}
+            />
+          </>
+        ) : (
+          <div className="text-[11px] font-semibold uppercase tracking-[0.18em] text-black/45">
+            Secure SSL checkout
+            <p className="mt-2 text-[10px] tracking-[0.2em] text-black/40">
+              100% Quality Checked
+            </p>
+          </div>
+        )}
+      </section>
+
       <aside
-        aria-label="Order summary & checkout"
-        className="mt-10 border border-gray-200 bg-[#fafafa] p-6 md:p-8 lg:col-span-5 lg:mt-0"
+        aria-label="Order summary"
+        className="mx-auto mt-10 max-w-4xl border border-gray-200 bg-[#fafafa] p-6 md:p-8"
       >
         <h2 className="text-xs font-semibold uppercase tracking-[0.2em]">
           Order summary
@@ -230,50 +325,13 @@ export function CartPageClient() {
           </div>
           <div className="flex justify-between">
             <dt className="text-black/60">Estimated shipping</dt>
-            <dd>
-              {activeLines.length === 0
-                ? "—"
-                : orderPlaced
-                  ? formatTakaFromCents(shippingCents)
-                  : "Tk 70.00+"}
-            </dd>
+            <dd>{activeLines.length === 0 ? "—" : formatTakaFromCents(shippingCents)}</dd>
           </div>
           <div className="flex justify-between border-t border-gray-200 pt-4 text-base font-semibold">
             <dt>Due today</dt>
-            <dd>
-              {activeLines.length === 0
-                ? "—"
-                : orderPlaced
-                  ? formatTakaFromCents(dueTodayCents)
-                  : formatTakaFromCents(subtotalCents)}
-            </dd>
+            <dd>{activeLines.length === 0 ? "—" : formatTakaFromCents(dueTodayCents)}</dd>
           </div>
         </dl>
-
-        {!orderPlaced ? (
-          <div className="mt-10 border-t border-gray-300 pt-8">
-            <h3 className="text-xs font-semibold uppercase tracking-[0.2em]">
-              Checkout
-            </h3>
-            <CartCheckoutForm
-              lines={lines}
-              onOrderPlaced={({ referenceNumber, shippingMethod }) => {
-                setOrderPlaced({
-                  referenceNumber,
-                  shippingMethod,
-                  lines: [...lines],
-                });
-              }}
-            />
-          </div>
-        ) : (
-          <div className="mt-8 border-t border-gray-200 pt-6 text-[11px] font-semibold uppercase tracking-[0.18em] text-black/45">
-            Secure SSL checkout
-            <p className="mt-2 text-[10px] tracking-[0.2em] text-black/40">
-              100% Quality Checked
-            </p>
-          </div>
-        )}
       </aside>
     </div>
   );

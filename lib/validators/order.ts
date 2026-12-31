@@ -72,3 +72,7 @@ export const orderStatusPatchSchema = z.object({
     "CANCELLED",
   ]),
 });
+
+export const adminOrdersBulkDeleteSchema = z.object({
+  orderIds: z.array(z.string().min(1)).min(1).max(200),
+});

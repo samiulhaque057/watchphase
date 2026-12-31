@@ -1,5 +1,6 @@
-import { ProductBadge } from "@prisma/client";
-import { NextResponse } from "next/server";
+import { ProductBadge, type Prisma } from "@prisma/client";
+import { revalidatePath } from "next/cache";
+import { jsonResponse } from "@/lib/security-headers";
 import { createProductSchema } from "@/lib/validators/admin-product";
 import { messageForPrismaUniqueViolation } from "@/lib/prisma-client-error";
 import { prisma } from "@/lib/prisma";
@@ -15,12 +16,12 @@ export async function PATCH(request: Request, { params }: RouteCtx) {
   try {
     json = await request.json();
   } catch {
-    return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+    return jsonResponse({ error: "Invalid JSON" }, { status: 400 });
   }
 
   const parsed = createProductSchema.safeParse(json);
   if (!parsed.success) {
-    return NextResponse.json(
+    return jsonResponse(
       { error: "Validation failed", details: parsed.error.flatten() },
       { status: 400 },
     );
@@ -39,7 +40,7 @@ export async function PATCH(request: Request, { params }: RouteCtx) {
   });
 
   if (listingCategories.length !== data.listingCategoryIds.length) {
-    return NextResponse.json(
+    return jsonResponse(
       { error: "One or more listing categories were not found." },
       { status: 400 },
     );
@@ -51,7 +52,7 @@ export async function PATCH(request: Request, { params }: RouteCtx) {
   });
 
   if (!exists) {
-    return NextResponse.json({ error: "Product not found." }, { status: 404 });
+    return jsonResponse({ error: "Product not found." }, { status: 404 });
   }
 
   try {
@@ -126,30 +127,57 @@ export async function PATCH(request: Request, { params }: RouteCtx) {
       },
     });
 
-    return NextResponse.json({ product });
+    return jsonResponse({ product });
   } catch (error) {
     const raw =
       error instanceof Error ? error.message : "Could not update listing.";
     const message = messageForPrismaUniqueViolation(error, raw);
-    return NextResponse.json({ error: message }, { status: 409 });
+    return jsonResponse({ error: message }, { status: 409 });
   }
 }
+
+const productDeleteSelect = {
+  id: true,
+  slug: true,
+  listingCategory: { select: { slug: true } },
+  listingCategoryLinks: {
+    select: { listingCategory: { select: { slug: true } } },
+  },
+} as const;
+
+type ProductDeleteRow = Prisma.ProductGetPayload<{
+  select: typeof productDeleteSelect;
+}>;
 
 export async function DELETE(_request: Request, { params }: RouteCtx) {
   const { productId } = await params;
 
-  const existing = await prisma.product.findUnique({
+  const existing: ProductDeleteRow | null = await prisma.product.findUnique({
     where: { id: productId },
-    select: { id: true },
+    select: productDeleteSelect,
   });
 
   if (!existing) {
-    return NextResponse.json({ error: "Product not found." }, { status: 404 });
+    return jsonResponse({ error: "Product not found." }, { status: 404 });
   }
 
   await prisma.product.delete({
     where: { id: productId },
   });
 
-  return NextResponse.json({ ok: true });
+  const categorySlugs = new Set<string>([
+    existing.listingCategory.slug,
+    ...existing.listingCategoryLinks.map(
+      (row: ProductDeleteRow["listingCategoryLinks"][number]) =>
+        row.listingCategory.slug,
+    ),
+  ]);
+  revalidatePath("/");
+  revalidatePath("/search");
+  revalidatePath(`/product/${existing.slug}`);
+  for (const slug of categorySlugs) {
+    revalidatePath(`/${slug}`);
+  }
+
+  return jsonResponse({ ok: true });
 }

@@ -1,4 +1,14 @@
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+
+const storeNavCategorySelect = {
+  slug: true,
+  label: true,
+} as const;
+
+type StoreNavCategoryRow = Prisma.ListingCategoryGetPayload<{
+  select: typeof storeNavCategorySelect;
+}>;
 
 export type StoreNavCategory = {
   slug: string;
@@ -27,14 +37,14 @@ export async function loadStoreNavigationCategories(): Promise<
     return DEFAULT_NAV_CATEGORIES;
   }
   try {
-    const rows = await prisma.listingCategory.findMany({
+    const rows: StoreNavCategoryRow[] = await prisma.listingCategory.findMany({
       orderBy: [{ sortOrder: "asc" }, { label: "asc" }],
-      select: { slug: true, label: true },
+      select: storeNavCategorySelect,
     });
     if (rows.length === 0) {
       return DEFAULT_NAV_CATEGORIES;
     }
-    return rows.map((row) => ({
+    return rows.map((row: StoreNavCategoryRow) => ({
       slug: row.slug,
       label: row.label,
       href: storefrontCategoryHref(row.slug),

@@ -1,5 +1,5 @@
 import { unlink } from "fs/promises";
-import { NextResponse } from "next/server";
+import { jsonResponse } from "@/lib/security-headers";
 import { z } from "zod";
 import {
   listProductUploadFiles,
@@ -15,19 +15,19 @@ const deleteBodySchema = z.object({
 export async function GET() {
   const files = await listProductUploadFiles();
   const heroImages = await getHomepageHeroImages();
-  const products = await prisma.product.findMany({
+  const products: { imageUrl: string }[] = await prisma.product.findMany({
     select: { imageUrl: true },
   });
-  const galleryRows = await prisma.productImage.findMany({
+  const galleryRows: { url: string }[] = await prisma.productImage.findMany({
     select: { url: true },
   });
   const inUseUrls = new Set<string>([
-    ...products.map((p) => p.imageUrl),
-    ...galleryRows.map((g) => g.url),
+    ...products.map((p: { imageUrl: string }) => p.imageUrl),
+    ...galleryRows.map((g: { url: string }) => g.url),
     ...heroImages,
   ]);
 
-  return NextResponse.json({
+  return jsonResponse({
     files: files.map((f) => ({
       ...f,
       inUse: inUseUrls.has(f.publicUrl),
@@ -40,17 +40,17 @@ export async function DELETE(request: Request) {
   try {
     json = await request.json();
   } catch {
-    return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+    return jsonResponse({ error: "Invalid JSON" }, { status: 400 });
   }
 
   const parsed = deleteBodySchema.safeParse(json);
   if (!parsed.success) {
-    return NextResponse.json({ error: "Invalid payload" }, { status: 400 });
+    return jsonResponse({ error: "Invalid payload" }, { status: 400 });
   }
 
   const resolved = parseSafeProductUploadPublicUrl(parsed.data.url);
   if (!resolved) {
-    return NextResponse.json({ error: "Invalid or unsafe upload path." }, { status: 400 });
+    return jsonResponse({ error: "Invalid or unsafe upload path." }, { status: 400 });
   }
 
   const linked = await prisma.product.count({
@@ -62,7 +62,7 @@ export async function DELETE(request: Request) {
     },
   });
   if (linked > 0) {
-    return NextResponse.json(
+    return jsonResponse(
       {
         error:
           "This file is attached to one or more listings. Delete or edit those listings first.",
@@ -73,7 +73,7 @@ export async function DELETE(request: Request) {
 
   const heroImages = await getHomepageHeroImages();
   if (heroImages.includes(resolved.publicUrl)) {
-    return NextResponse.json(
+    return jsonResponse(
       {
         error:
           "This file is used in homepage hero slides. Remove it from Hero settings first.",
@@ -84,8 +84,8 @@ export async function DELETE(request: Request) {
 
   try {
     await unlink(resolved.absoluteFsPath);
-    return NextResponse.json({ ok: true });
+    return jsonResponse({ ok: true });
   } catch {
-    return NextResponse.json({ error: "File not found or could not delete." }, { status: 404 });
+    return jsonResponse({ error: "File not found or could not delete." }, { status: 404 });
   }
 }

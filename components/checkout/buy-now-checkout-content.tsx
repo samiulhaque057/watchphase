@@ -3,8 +3,10 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useMemo, useState } from "react";
+import { CheckoutViewTracker } from "@/components/analytics/checkout-view-tracker";
 import { BuyNowCheckoutForm } from "@/components/checkout/buy-now-checkout-form";
 import { formatTakaFromCents } from "@/lib/format-taka";
+import { centsToGTMValue, createGTMItem } from "@/lib/gtm";
 import {
   DEFAULT_SHIPPING_METHOD,
   SHIPPING_METHODS,
@@ -44,24 +46,45 @@ export function BuyNowCheckoutContent({
     if (!product) return null;
     return product.priceCents + shippingFee;
   }, [product, shippingFee]);
+  const purchaseItem = useMemo(() => {
+    if (!product) {
+      return null;
+    }
+    return createGTMItem({
+      itemId: checkoutSku,
+      itemName: product.name,
+      priceCents: product.priceCents,
+      brand: product.brand,
+      variant: variantLabel,
+    });
+  }, [checkoutSku, product, variantLabel]);
 
   return (
-    <div className="container mx-auto flex flex-col px-4 py-10 lg:grid lg:grid-cols-12 lg:gap-12">
+    <div className="container mx-auto px-4 py-10">
+      {purchaseItem ? (
+        <CheckoutViewTracker
+          items={[purchaseItem]}
+          value={centsToGTMValue(dueToday ?? product?.priceCents ?? 0)}
+        />
+      ) : null}
       <section
         aria-label="Checkout form"
-        className="order-1 border border-gray-200 bg-white p-6 md:p-8 lg:order-none lg:col-span-7"
+        className="mx-auto max-w-4xl border border-gray-200 bg-white p-6 md:p-8"
       >
         <BuyNowCheckoutForm
           productSlug={productSlug}
           checkoutSku={checkoutSku}
           shippingMethod={shippingMethod}
           onShippingMethodChange={setShippingMethod}
+          purchaseItem={purchaseItem}
+          purchaseValue={dueToday}
+          shippingValue={shippingFee}
         />
       </section>
 
       <aside
         aria-label="Order summary"
-        className="order-2 mt-8 border border-gray-200 bg-[#fafafa] p-6 md:p-8 lg:order-none lg:col-span-5 lg:mb-0 lg:mt-0"
+        className="mx-auto mt-10 max-w-4xl border border-gray-200 bg-[#fafafa] p-6 md:p-8"
       >
         <h2 className="text-xs font-semibold uppercase tracking-[0.2em]">
           Order Summary

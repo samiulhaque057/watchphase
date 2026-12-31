@@ -49,6 +49,23 @@ model ListingCategory {
   updatedAt  DateTime  @updatedAt
   products   Product[]
   productLinks ProductListingCategory[]
+  featuredProducts CategoryFeaturedProduct[]
+}
+
+/** Up to 10 products pinned to the top of a category collection page (rank 1 = first). */
+model CategoryFeaturedProduct {
+  id                String          @id @default(cuid())
+  listingCategoryId String
+  productId         String
+  rank              Int
+  listingCategory   ListingCategory @relation(fields: [listingCategoryId], references: [id], onDelete: Cascade)
+  product           Product         @relation(fields: [productId], references: [id], onDelete: Cascade)
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+
+  @@unique([listingCategoryId, rank])
+  @@unique([listingCategoryId, productId])
+  @@index([listingCategoryId])
 }
 
 model Product {
@@ -71,6 +88,7 @@ model Product {
   orderLines         OrderItem[]
   variations         ProductVariation[]
   galleryImages      ProductImage[]
+  categoryFeaturedSlots CategoryFeaturedProduct[]
 
   @@index([listingCategoryId])
 }

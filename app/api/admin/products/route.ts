@@ -1,5 +1,5 @@
 import { ProductBadge } from "@prisma/client";
-import { NextResponse } from "next/server";
+import { jsonResponse } from "@/lib/security-headers";
 import { createProductSchema } from "@/lib/validators/admin-product";
 import { messageForPrismaUniqueViolation } from "@/lib/prisma-client-error";
 import { prisma } from "@/lib/prisma";
@@ -45,7 +45,7 @@ export async function GET() {
       },
     },
   });
-  return NextResponse.json({ products });
+  return jsonResponse({ products });
 }
 
 export async function POST(request: Request) {
@@ -53,12 +53,12 @@ export async function POST(request: Request) {
   try {
     json = await request.json();
   } catch {
-    return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+    return jsonResponse({ error: "Invalid JSON" }, { status: 400 });
   }
 
   const parsed = createProductSchema.safeParse(json);
   if (!parsed.success) {
-    return NextResponse.json(
+    return jsonResponse(
       { error: "Validation failed", details: parsed.error.flatten() },
       { status: 400 },
     );
@@ -77,7 +77,7 @@ export async function POST(request: Request) {
   });
 
   if (listingCategories.length !== data.listingCategoryIds.length) {
-    return NextResponse.json(
+    return jsonResponse(
       { error: "One or more listing categories were not found." },
       { status: 400 },
     );
@@ -133,11 +133,11 @@ export async function POST(request: Request) {
       },
     });
 
-    return NextResponse.json({ product }, { status: 201 });
+    return jsonResponse({ product }, { status: 201 });
   } catch (error) {
     const raw =
       error instanceof Error ? error.message : "Could not create listing.";
     const message = messageForPrismaUniqueViolation(error, raw);
-    return NextResponse.json({ error: message }, { status: 409 });
+    return jsonResponse({ error: message }, { status: 409 });
   }
 }

@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { jsonResponse } from "@/lib/security-headers";
 import type { CatalogProduct } from "@/lib/catalog";
 import { searchCatalogProducts } from "@/lib/search-products";
 import { productSearchApiQuerySchema } from "@/lib/validators/product-search-api";
@@ -13,7 +13,7 @@ export async function GET(request: Request) {
 
   const parsed = productSearchApiQuerySchema.safeParse(raw);
   if (!parsed.success) {
-    return NextResponse.json(
+    return jsonResponse(
       {
         error: "Invalid query.",
         details: parsed.error.flatten(),
@@ -24,5 +24,5 @@ export async function GET(request: Request) {
   }
 
   const products = await searchCatalogProducts(parsed.data.q, parsed.data.limit);
-  return NextResponse.json({ products });
+  return jsonResponse({ products });
 }

@@ -2,9 +2,16 @@ import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { ProductViewTracker } from "@/components/analytics/product-view-tracker";
 import { ProductImageGallery } from "@/components/product/product-image-gallery";
 import { ProductPurchaseActions } from "@/components/product/product-purchase-actions";
-import { getCatalogProducts, getProductBySlug } from "@/lib/catalog";
+import {
+  getCatalogProducts,
+  getProductBySlug,
+  resolvePurchasableSkuForProduct,
+  variationLabelForSku,
+} from "@/lib/catalog";
+import { createGTMItem } from "@/lib/gtm";
 import { storefrontCategoryHref } from "@/lib/store-navigation";
 
 type ProductDetailPageProps = {
@@ -71,6 +78,17 @@ export default async function ProductDetailPage({
     notFound();
   }
 
+  const selectedSku = resolvePurchasableSkuForProduct(product, skuQuery ?? null);
+  const selectedVariantLabel = variationLabelForSku(product, selectedSku);
+  const productViewItem = createGTMItem({
+    itemId: selectedSku,
+    itemName: product.name,
+    priceCents: product.priceCents,
+    brand: product.brand,
+    category: product.listingCategory.label,
+    variant: selectedVariantLabel,
+  });
+
   const catalog = await getCatalogProducts(product.listingCategory.slug);
   const relatedProducts = catalog
     .filter((item) => item.slug !== product.slug)
@@ -106,6 +124,7 @@ export default async function ProductDetailPage({
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(productJsonLd) }}
       />
+      <ProductViewTracker item={productViewItem} />
       {/* Mobile: narrow strip · Desktop: full-width bar like before */}
       <section className="border-b border-neutral-200 bg-white md:border-gray-200 md:bg-[#fafafa]">
         <div className="mx-auto max-w-2xl px-4 py-2 text-[10px] uppercase leading-tight tracking-[0.16em] text-neutral-500 md:container md:max-w-none md:py-2 md:text-[11px] md:tracking-[0.18em] md:text-black/60">
@@ -166,12 +185,12 @@ export default async function ProductDetailPage({
               <h2 className="text-[11px] font-semibold uppercase tracking-[0.2em] text-neutral-500 md:hidden">
                 Details
               </h2>
-              <p className="mt-3 text-sm leading-relaxed text-neutral-700 sm:text-base md:mt-0 md:max-w-xl md:text-base md:leading-relaxed md:text-black/80">
+              <p className="mt-3 whitespace-pre-line text-sm leading-relaxed text-neutral-700 sm:text-base md:mt-0 md:max-w-xl md:text-base md:leading-relaxed md:text-black/80">
                 {product.description}
               </p>
             </div>
 
-            <div className="order-5 mt-8 md:order-6 md:mt-8">
+            <div className="order-5 mt-4 md:order-6 md:mt-8">
               <ProductPurchaseActions
                 product={product}
                 initialSkuQuery={skuQuery ?? null}
@@ -181,14 +200,14 @@ export default async function ProductDetailPage({
         </div>
       </section>
 
-      <section className="border-t border-neutral-200 bg-neutral-50 py-14 sm:py-16">
-        <div className="mx-auto max-w-6xl px-4">
-          <h2 className="mb-8 text-xs font-semibold uppercase tracking-[0.22em] text-neutral-500">
+      <section className="border-t border-neutral-200 bg-neutral-50 py-8 sm:py-10 md:py-14">
+        <div className="w-full px-4 sm:px-5 md:px-6">
+          <h2 className="mb-5 pl-6 text-xs font-semibold uppercase tracking-[0.22em] text-neutral-500 md:mb-8 md:pl-0">
             You may also like
           </h2>
           <div className="grid gap-8 sm:grid-cols-2 lg:grid-cols-4">
             {relatedProducts.map((item) => (
-              <article key={item.slug} className="group">
+              <article key={item.slug} className="group text-center">
                 <Link href={`/product/${item.slug}`}>
                   <div className="relative aspect-square overflow-hidden bg-white">
                     <Image

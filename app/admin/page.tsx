@@ -57,6 +57,10 @@ type AdminListedProduct = Prisma.ProductGetPayload<{
   select: typeof productListSelect;
 }>;
 
+type ListingCategoryListRow = Prisma.ListingCategoryGetPayload<{
+  select: typeof listingCategoryListSelect;
+}>;
+
 type AdminListedListingCategory = {
   id: string;
   slug: string;
@@ -102,7 +106,8 @@ export default async function AdminPage({ searchParams }: PageProps) {
         orderBy: { updatedAt: "desc" },
         select: productListSelect,
       });
-      const listingRows = await prisma.listingCategory.findMany({
+      const listingRows: ListingCategoryListRow[] =
+        await prisma.listingCategory.findMany({
         orderBy: [{ sortOrder: "asc" }, { label: "asc" }],
         select: listingCategoryListSelect,
       });

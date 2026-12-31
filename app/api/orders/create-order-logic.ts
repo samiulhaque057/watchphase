@@ -1,5 +1,7 @@
 import { Prisma, ProductBadge } from "@prisma/client";
+import { createHash } from "node:crypto";
 import type { CreateOrderInput } from "@/lib/validators/order";
+import { isPrismaClientKnownRequestError } from "@/lib/prisma-client-error";
 import { prisma } from "@/lib/prisma";
 import { SHIPPING_METHODS } from "@/lib/shipping-method";
 
@@ -47,26 +49,36 @@ function normalizeLines(data: CreateOrderInput): NormalizedLine[] | { error: str
   return { error: "No line items." };
 }
 
-type ProductForOrder = {
-  id: string;
-  slug: string;
-  name: string;
-  sku: string;
-  imageUrl: string;
-  priceCents: number;
-  badge: ProductBadge;
-  variations: { sku: string; label: string }[];
-};
+const orderProductSelect = {
+  id: true,
+  slug: true,
+  name: true,
+  sku: true,
+  imageUrl: true,
+  priceCents: true,
+  badge: true,
+  variations: {
+    select: { sku: true, label: true },
+    orderBy: { sortOrder: "asc" as const },
+  },
+} as const;
+
+type ProductForOrder = Prisma.ProductGetPayload<{
+  select: typeof orderProductSelect;
+}>;
+
+const BANGLADESH = "Bangladesh";
+
+function hashEmail(email: string): string {
+  return createHash("sha256").update(email.trim().toLowerCase()).digest("hex");
+}
 
 function createRandomSevenDigitReference(): number {
   return Math.floor(1_000_000 + Math.random() * 9_000_000);
 }
 
 function isReferenceNumberUniqueConflict(error: unknown): boolean {
-  if (!(error instanceof Prisma.PrismaClientKnownRequestError)) {
-    return false;
-  }
-  if (error.code !== "P2002") {
+  if (!isPrismaClientKnownRequestError(error) || error.code !== "P2002") {
     return false;
   }
   const target = error.meta?.target;
@@ -118,7 +130,22 @@ function resolveLineSku(
 export async function createOrderFromValidatedInput(
   data: CreateOrderInput,
 ): Promise<
-  | { ok: true; orderNumber: number; orderId: string; referenceNumber: number }
+  | {
+      ok: true;
+      orderNumber: number;
+      orderId: string;
+      referenceNumber: number;
+      trackingCustomer: {
+        firstName: string;
+        address1: string;
+        city: string;
+        postcode: string | null;
+        country: string;
+        email: string;
+        phone: string;
+        emailHash: string;
+      };
+    }
   | { ok: false; status: number; error: string }
 > {
   const lines = normalizeLines(data);
@@ -127,24 +154,14 @@ export async function createOrderFromValidatedInput(
   }
 
   const slugs = [...new Set(lines.map((l) => l.slug))];
-  const products = await prisma.product.findMany({
+  const products: ProductForOrder[] = await prisma.product.findMany({
     where: { slug: { in: slugs } },
-    select: {
-      id: true,
-      slug: true,
-      name: true,
-      sku: true,
-      imageUrl: true,
-      priceCents: true,
-      badge: true,
-      variations: {
-        select: { sku: true, label: true },
-        orderBy: { sortOrder: "asc" },
-      },
-    },
+    select: orderProductSelect,
   });
 
-  const bySlug = new Map(products.map((p) => [p.slug, p]));
+  const bySlug = new Map<string, ProductForOrder>(
+    products.map((p: ProductForOrder) => [p.slug, p]),
+  );
   for (const line of lines) {
     const product = bySlug.get(line.slug);
     if (!product) {
@@ -191,6 +208,8 @@ export async function createOrderFromValidatedInput(
   const subtotal = itemCreates.reduce((s, row) => s + row.lineTotalCents, 0);
   const shipping = SHIPPING_METHODS[data.shippingMethod].feeCents;
   const total = subtotal + shipping;
+  const resolvedCountry = BANGLADESH;
+  const shipPostalForStorage = data.postcode.trim() || "N/A";
 
   try {
     for (let attempt = 0; attempt < 8; attempt += 1) {
@@ -205,8 +224,8 @@ export async function createOrderFromValidatedInput(
             customerPhone: data.phone,
             shipLine1: data.address1,
             shipCity: data.city,
-            shipPostal: data.postcode,
-            shipCountry: data.shipCountry,
+            shipPostal: shipPostalForStorage,
+            shipCountry: resolvedCountry,
             instructions:
               data.instructions === "" || data.instructions == null
                 ? null
@@ -228,6 +247,16 @@ export async function createOrderFromValidatedInput(
           orderNumber: order.orderNumber,
           orderId: order.id,
           referenceNumber: order.referenceNumber ?? referenceNumber,
+          trackingCustomer: {
+            firstName: data.firstName,
+            address1: data.address1,
+            city: data.city,
+            postcode: null,
+            country: resolvedCountry,
+            email: data.email,
+            phone: data.phone,
+            emailHash: hashEmail(data.email),
+          },
         };
       } catch (error) {
         if (isReferenceNumberUniqueConflict(error) && attempt < 7) {

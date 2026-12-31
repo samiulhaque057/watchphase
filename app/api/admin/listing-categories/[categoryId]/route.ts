@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { jsonResponse } from "@/lib/security-headers";
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { z } from "zod";
@@ -17,12 +17,12 @@ export async function PATCH(request: Request, { params }: RouteCtx) {
   try {
     json = await request.json();
   } catch {
-    return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+    return jsonResponse({ error: "Invalid JSON" }, { status: 400 });
   }
 
   const parsed = updateListingCategorySchema.safeParse(json);
   if (!parsed.success) {
-    return NextResponse.json(
+    return jsonResponse(
       { error: "Validation failed", details: parsed.error.flatten() },
       { status: 400 },
     );
@@ -33,7 +33,7 @@ export async function PATCH(request: Request, { params }: RouteCtx) {
     select: { id: true, slug: true },
   });
   if (!existing) {
-    return NextResponse.json({ error: "Category not found." }, { status: 404 });
+    return jsonResponse({ error: "Category not found." }, { status: 404 });
   }
 
   const category = await prisma.listingCategory.update({
@@ -44,7 +44,7 @@ export async function PATCH(request: Request, { params }: RouteCtx) {
 
   revalidatePath("/");
   revalidatePath(`/${existing.slug}`);
-  return NextResponse.json({ category });
+  return jsonResponse({ category });
 }
 
 export async function DELETE(_request: Request, { params }: RouteCtx) {
@@ -59,11 +59,11 @@ export async function DELETE(_request: Request, { params }: RouteCtx) {
   });
 
   if (!existing) {
-    return NextResponse.json({ error: "Category not found." }, { status: 404 });
+    return jsonResponse({ error: "Category not found." }, { status: 404 });
   }
 
   if (existing._count.products > 0) {
-    return NextResponse.json(
+    return jsonResponse(
       {
         error:
           "This category still has products. Reassign products first, then remove the category.",
@@ -78,5 +78,5 @@ export async function DELETE(_request: Request, { params }: RouteCtx) {
 
   revalidatePath("/");
   revalidatePath(`/${existing.slug}`);
-  return NextResponse.json({ ok: true });
+  return jsonResponse({ ok: true });
 }

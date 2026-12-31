@@ -20,22 +20,22 @@ const brands = [
 ];
 
 export const metadata: Metadata = {
-  title: "Watch Phase | Premium Authentic Watches in Bangladesh",
+  title: "Watch Phase | Premium Luxury Watches in Bangladesh",
   description:
-    "Shop authentic luxury and premium watches in Bangladesh. Explore new arrivals, top brands, and curated timepieces from Watch Phase.",
+    "Shop luxury and premium watches in Bangladesh. Explore new arrivals, top brands, and curated timepieces from Watch Phase.",
   alternates: { canonical: "/" },
   openGraph: {
-    title: "Watch Phase | Premium Authentic Watches in Bangladesh",
+    title: "Watch Phase | Premium Luxury Watches in Bangladesh",
     description:
-      "Shop authentic luxury and premium watches in Bangladesh. Explore new arrivals, top brands, and curated timepieces from Watch Phase.",
+      "Shop luxury and premium watches in Bangladesh. Explore new arrivals, top brands, and curated timepieces from Watch Phase.",
     url: "/",
     type: "website",
   },
   twitter: {
     card: "summary_large_image",
-    title: "Watch Phase | Premium Authentic Watches in Bangladesh",
+    title: "Watch Phase | Premium Luxury Watches in Bangladesh",
     description:
-      "Shop authentic luxury and premium watches in Bangladesh. Explore new arrivals, top brands, and curated timepieces from Watch Phase.",
+      "Shop luxury and premium watches in Bangladesh. Explore new arrivals, top brands, and curated timepieces from Watch Phase.",
   },
 };
 
@@ -50,7 +50,7 @@ export default async function Home() {
     <main>
       <HeroSlideshow images={heroImages} />
 
-      <section className="bg-white py-16">
+      <section className="bg-white pb-6 pt-16 sm:pb-10">
         <div className="container mx-auto px-4">
           <div className="mb-10 text-center">
             <p className="mb-2 text-xs uppercase tracking-[0.25em] text-black">
@@ -76,11 +76,11 @@ export default async function Home() {
                 </Link>
                 <div className="text-center">
                   <Link href={`/product/${item.slug}`}>
-                    <h3 className="mb-1 text-xs font-bold uppercase tracking-wide hover:underline">
+                    <h3 className="mb-1 text-xs font-normal uppercase tracking-wide hover:underline">
                       {item.name}
                     </h3>
                   </Link>
-                  <p className="text-sm font-bold">
+                  <p className="text-sm font-medium text-black">
                     {item.price}
                     {item.oldPrice ? (
                       <span className="ml-1 text-xs font-normal text-black/60 line-through">
@@ -106,7 +106,7 @@ export default async function Home() {
         </div>
       </section>
 
-      <section className="bg-white py-20">
+      <section className="bg-white py-8 sm:py-14">
         <div className="container mx-auto px-4">
           <div className="mb-12 text-center">
             <p className="text-xs uppercase tracking-[0.24em] text-black">

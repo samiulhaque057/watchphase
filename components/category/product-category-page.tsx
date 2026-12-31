@@ -92,7 +92,7 @@ export function ProductCategoryPage({
                 </div>
                 <div className="mt-3 flex-1">
                   <Link href={`/product/${product.slug}`}>
-                    <h2 className="line-clamp-2 text-center text-[15px] font-medium uppercase tracking-[0.12em] leading-[1.35] hover:underline">
+                    <h2 className="line-clamp-2 text-center text-[15px] font-normal uppercase tracking-[0.12em] leading-[1.35] hover:underline">
                       {product.name}
                     </h2>
                   </Link>
@@ -102,7 +102,7 @@ export function ProductCategoryPage({
                         {product.oldPrice}
                       </span>
                     ) : null}
-                    <span className="font-semibold">{product.price}</span>
+                    <span className="font-medium text-black">{product.price}</span>
                   </div>
                 </div>
                 <div className="mt-3.5 grid w-full grid-cols-2 gap-2">

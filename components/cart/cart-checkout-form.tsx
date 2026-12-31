@@ -5,6 +5,7 @@ import { CheckoutContactDeliveryFields } from "@/components/checkout/checkout-co
 import { ShippingMethodFields } from "@/components/checkout/shipping-method-fields";
 import type { CartLine } from "@/lib/cart-types";
 import { useCart } from "@/components/cart/cart-context";
+import type { GTMTrackingCustomer } from "@/lib/gtm";
 import {
   DEFAULT_SHIPPING_METHOD,
   type ShippingMethod,
@@ -12,19 +13,28 @@ import {
 
 type Props = {
   lines: CartLine[];
+  shippingMethod?: ShippingMethod;
+  onShippingMethodChange?: (method: ShippingMethod) => void;
   onOrderPlaced?: (payload: {
     orderNumber: number;
     referenceNumber: number;
     shippingMethod: ShippingMethod;
+    trackingCustomer: GTMTrackingCustomer;
   }) => void;
 };
 
-export function CartCheckoutForm({ lines, onOrderPlaced }: Props) {
+export function CartCheckoutForm({
+  lines,
+  shippingMethod,
+  onShippingMethodChange,
+  onOrderPlaced,
+}: Props) {
   const { clear } = useCart();
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [shippingMethod, setShippingMethod] =
+  const [shippingMethodLocal, setShippingMethodLocal] =
     useState<ShippingMethod>(DEFAULT_SHIPPING_METHOD);
+  const shippingMethodSelected = shippingMethod ?? shippingMethodLocal;
 
   const disabled = lines.length === 0;
 
@@ -38,18 +48,18 @@ export function CartCheckoutForm({ lines, onOrderPlaced }: Props) {
     const fd = new FormData(form);
 
     const fullName = String(fd.get("fullName") ?? "").trim();
-    const [firstNameToken, ...restNameTokens] = fullName.split(/\s+/).filter(Boolean);
+    const [firstNameToken] = fullName.split(/\s+/).filter(Boolean);
     const firstName = firstNameToken ?? "";
-    const lastName = restNameTokens.join(" ") || firstName;
+    const lastName = firstName;
     const email = String(fd.get("email") ?? "").trim();
     const phone = String(fd.get("phone") ?? "").trim();
     const address1 = String(fd.get("address1") ?? "").trim();
     const city = String(fd.get("city") ?? "").trim();
     const postcode = String(fd.get("postcode") ?? "").trim() || "N/A";
     const shippingMethodRaw = String(
-      fd.get("shippingMethod") ?? DEFAULT_SHIPPING_METHOD,
+      fd.get("shippingMethod") ?? shippingMethodSelected,
     );
-    const shippingMethodSelected =
+    const shippingMethodPayload =
       shippingMethodRaw === "OUTSIDE_DHAKA"
         ? "OUTSIDE_DHAKA"
         : "INSIDE_DHAKA";
@@ -75,7 +85,7 @@ export function CartCheckoutForm({ lines, onOrderPlaced }: Props) {
           address1,
           city,
           postcode,
-          shippingMethod: shippingMethodSelected,
+          shippingMethod: shippingMethodPayload,
           instructions: instructionsRaw.trim() || undefined,
         }),
       });
@@ -84,6 +94,7 @@ export function CartCheckoutForm({ lines, onOrderPlaced }: Props) {
         error?: string;
         orderNumber?: number;
         referenceNumber?: number;
+        trackingCustomer?: GTMTrackingCustomer;
       };
 
       if (!response.ok) {
@@ -101,7 +112,18 @@ export function CartCheckoutForm({ lines, onOrderPlaced }: Props) {
         onOrderPlaced?.({
           orderNumber: data.orderNumber,
           referenceNumber,
-          shippingMethod: shippingMethodSelected,
+          shippingMethod: shippingMethodPayload,
+          trackingCustomer:
+            data.trackingCustomer ?? {
+              firstName,
+              address1,
+              city,
+              postcode: null,
+              country: "Bangladesh",
+              email,
+              phone,
+              emailHash: "",
+            },
         });
         clear();
         form.reset();
@@ -131,8 +153,11 @@ export function CartCheckoutForm({ lines, onOrderPlaced }: Props) {
       />
       <ShippingMethodFields
         disabled={disabled || submitting}
-        value={shippingMethod}
-        onChange={setShippingMethod}
+        value={shippingMethodSelected}
+        onChange={(next) => {
+          setShippingMethodLocal(next);
+          onShippingMethodChange?.(next);
+        }}
       />
 
       {error ? (

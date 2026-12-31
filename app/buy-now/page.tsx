@@ -38,14 +38,7 @@ export default async function BuyNowPage({ searchParams }: BuyNowPageProps) {
   return (
     <main className="min-h-[60vh] bg-white pb-24">
       <section className="border-b border-gray-200 bg-[#fafafa] py-4">
-        <div className="container mx-auto flex flex-wrap items-center justify-center gap-4 px-4 text-center md:justify-between">
-          <p className="text-xs uppercase tracking-[0.28em] text-black/55">
-            Secure checkout{" "}
-            <span aria-hidden className="text-black/30">
-              ·
-            </span>{" "}
-            Verified authentic
-          </p>
+        <div className="container mx-auto flex items-center justify-center px-4 text-center">
           <p className="text-xs uppercase tracking-[0.28em] text-black">
             Checkout
           </p>

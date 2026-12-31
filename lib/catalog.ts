@@ -1,10 +1,11 @@
-import type { ListingCategory, Product, ProductBadge } from "@prisma/client";
+import type { Prisma } from "@prisma/client";
 import { ProductBadge as ProductBadgeEnum } from "@prisma/client";
 import {
   CATALOG_PAGE_SIZE,
   clampPageToTotal,
   parseCatalogPageParam,
 } from "@/lib/catalog-pagination";
+import { categoryMembershipWhereBySlug } from "@/lib/category-featured";
 import { prisma } from "@/lib/prisma";
 import { STOREFRONT_ROOT_SLUGS } from "@/lib/store-navigation";
 import { formatTakaFromCents } from "@/lib/format-taka";
@@ -120,20 +121,19 @@ function fallbackListingForIndex(
 }
 export const fallbackProducts: CatalogProduct[] = [];
 
-function badgeToUi(badge: ProductBadge): "Sale" | "Sold Out" | null {
+function badgeToUi(badge: DbProductWithCategory["badge"]): "Sale" | "Sold Out" | null {
   if (badge === ProductBadgeEnum.SALE) return "Sale";
   if (badge === ProductBadgeEnum.SOLD_OUT) return "Sold Out";
   return null;
 }
 
-type DbProductWithCategory = Product & {
-  listingCategory: Pick<ListingCategory, "id" | "slug" | "label">;
-  listingCategoryLinks?: Array<{
-    listingCategory: Pick<ListingCategory, "id" | "slug" | "label">;
-  }>;
-  variations: CatalogVariation[];
-  galleryImages?: ReadonlyArray<{ url: string; sortOrder: number }>;
-};
+export type DbProductWithCategory = Prisma.ProductGetPayload<{
+  include: typeof prismaCatalogProductInclude;
+}>;
+
+type CategoryFeaturedWithProduct = Prisma.CategoryFeaturedProductGetPayload<{
+  include: { product: { include: typeof prismaCatalogProductInclude } };
+}>;
 
 function orderedGalleryUrls(row: DbProductWithCategory): string[] {
   const g = row.galleryImages;
@@ -158,22 +158,26 @@ export function mapDbProduct(row: DbProductWithCategory): CatalogProduct {
     image: primary,
     images,
     priceCents: row.priceCents,
-    variations: row.variations.map((v) => ({
+    variations: row.variations.map(
+      (v: DbProductWithCategory["variations"][number]) => ({
       sku: v.sku,
       label: v.label,
       sortOrder: v.sortOrder,
-    })),
+    }),
+    ),
     listingCategory: {
       id: row.listingCategory.id,
       slug: row.listingCategory.slug,
       label: row.listingCategory.label,
     },
     listingCategories:
-      row.listingCategoryLinks?.map((entry) => ({
+      row.listingCategoryLinks?.map(
+        (entry: NonNullable<DbProductWithCategory["listingCategoryLinks"]>[number]) => ({
         id: entry.listingCategory.id,
         slug: entry.listingCategory.slug,
         label: entry.listingCategory.label,
-      })) ?? [
+      }),
+      ) ?? [
         {
           id: row.listingCategory.id,
           slug: row.listingCategory.slug,
@@ -252,15 +256,53 @@ export async function getCatalogProductsPage(
     };
   }
 
-  const where = {
-    OR: [
-      { listingCategory: { slug: listingCategorySlug } },
-      { listingCategoryLinks: { some: { listingCategory: { slug: listingCategorySlug } } } },
-    ],
-  };
+  const where = categoryMembershipWhereBySlug(listingCategorySlug);
 
   try {
-    const total = await prisma.product.count({ where });
+    const category = await prisma.listingCategory.findUnique({
+      where: { slug: listingCategorySlug },
+      select: { id: true },
+    });
+    if (!category) {
+      return {
+        products: [],
+        total: 0,
+        page: 1,
+        pageSize,
+        totalPages: 1,
+      };
+    }
+
+    const featuredRows: CategoryFeaturedWithProduct[] =
+      await prisma.categoryFeaturedProduct.findMany({
+        where: { listingCategoryId: category.id },
+        orderBy: { rank: "asc" },
+        include: {
+          product: { include: prismaCatalogProductInclude },
+        },
+      });
+
+    const pinnedProducts = featuredRows
+      .map((row: CategoryFeaturedWithProduct) => mapDbProduct(row.product))
+      .filter(
+        (item: CatalogProduct) =>
+          item.listingCategory.slug === listingCategorySlug ||
+          item.listingCategories.some(
+            (cat: ListingCategoryPublic) => cat.slug === listingCategorySlug,
+          ),
+      );
+
+    const pinnedSlugs = pinnedProducts.map((item: CatalogProduct) => item.slug);
+    const unpinnedWhere = {
+      AND: [
+        where,
+        ...(pinnedSlugs.length > 0 ? [{ slug: { notIn: pinnedSlugs } }] : []),
+      ],
+    };
+
+    const unpinnedTotal = await prisma.product.count({ where: unpinnedWhere });
+    const total = pinnedProducts.length + unpinnedTotal;
+
     if (total === 0) {
       return {
         products: [],
@@ -273,17 +315,35 @@ export async function getCatalogProductsPage(
 
     const totalPages = Math.max(1, Math.ceil(total / pageSize));
     const pageClamped = clampPageToTotal(page, totalPages);
+    const pinCount = pinnedProducts.length;
 
-    const rows = await prisma.product.findMany({
-      where,
-      orderBy: { updatedAt: "desc" },
-      skip: (pageClamped - 1) * pageSize,
-      take: pageSize,
-      include: prismaCatalogProductInclude,
-    });
+    let products: CatalogProduct[];
+    if (pageClamped === 1) {
+      const room = Math.max(0, pageSize - pinCount);
+      const unpinnedRows =
+        room > 0
+          ? await prisma.product.findMany({
+              where: unpinnedWhere,
+              orderBy: { updatedAt: "desc" },
+              take: room,
+              include: prismaCatalogProductInclude,
+            })
+          : [];
+      products = [...pinnedProducts, ...unpinnedRows.map(mapDbProduct)];
+    } else {
+      const unpinnedSkip = Math.max(0, (pageClamped - 1) * pageSize - pinCount);
+      const unpinnedRows = await prisma.product.findMany({
+        where: unpinnedWhere,
+        orderBy: { updatedAt: "desc" },
+        skip: unpinnedSkip,
+        take: pageSize,
+        include: prismaCatalogProductInclude,
+      });
+      products = unpinnedRows.map(mapDbProduct);
+    }
 
     return {
-      products: rows.map(mapDbProduct),
+      products,
       total,
       page: pageClamped,
       pageSize,
@@ -360,10 +420,10 @@ export async function getAllProductSlugs(): Promise<string[]> {
   }
 
   try {
-    const rows = await prisma.product.findMany({
+    const rows: { slug: string }[] = await prisma.product.findMany({
       select: { slug: true },
     });
-    return rows.map((r) => r.slug);
+    return rows.map((r: { slug: string }) => r.slug);
   } catch {
     return [];
   }

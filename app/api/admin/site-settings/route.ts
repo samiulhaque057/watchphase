@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { jsonResponse } from "@/lib/security-headers";
 import { revalidatePath } from "next/cache";
 import {
   getFooterBarSettingsForAdmin,
@@ -9,9 +9,9 @@ import { patchSiteFooterBarSchema } from "@/lib/validators/admin-site-settings";
 export async function GET() {
   try {
     const settings = await getFooterBarSettingsForAdmin();
-    return NextResponse.json({ settings });
+    return jsonResponse({ settings });
   } catch {
-    return NextResponse.json(
+    return jsonResponse(
       { error: "Could not load site settings." },
       { status: 500 },
     );
@@ -23,12 +23,12 @@ export async function PATCH(request: Request) {
   try {
     json = await request.json();
   } catch {
-    return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+    return jsonResponse({ error: "Invalid JSON" }, { status: 400 });
   }
 
   const parsed = patchSiteFooterBarSchema.safeParse(json);
   if (!parsed.success) {
-    return NextResponse.json({ error: "Invalid payload" }, { status: 400 });
+    return jsonResponse({ error: "Invalid payload" }, { status: 400 });
   }
 
   try {
@@ -40,9 +40,9 @@ export async function PATCH(request: Request) {
       footerBarDisplayMode: parsed.data.footerBarDisplayMode,
     });
     revalidatePath("/", "layout");
-    return NextResponse.json({ ok: true, settings });
+    return jsonResponse({ ok: true, settings });
   } catch {
-    return NextResponse.json(
+    return jsonResponse(
       { error: "Could not save site settings." },
       { status: 500 },
     );

@@ -1,8 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CheckoutContactDeliveryFields } from "@/components/checkout/checkout-contact-delivery-fields";
 import { ShippingMethodFields } from "@/components/checkout/shipping-method-fields";
+import type { GTMItem, GTMTrackingCustomer } from "@/lib/gtm";
+import { centsToGTMValue, trackPurchase } from "@/lib/gtm";
 import {
   DEFAULT_SHIPPING_METHOD,
   type ShippingMethod,
@@ -13,6 +15,9 @@ type Props = {
   checkoutSku: string;
   shippingMethod?: ShippingMethod;
   onShippingMethodChange?: (method: ShippingMethod) => void;
+  purchaseItem?: GTMItem | null;
+  purchaseValue?: number | null;
+  shippingValue?: number;
 };
 
 export function BuyNowCheckoutForm({
@@ -20,6 +25,9 @@ export function BuyNowCheckoutForm({
   checkoutSku,
   shippingMethod,
   onShippingMethodChange,
+  purchaseItem,
+  purchaseValue,
+  shippingValue = 0,
 }: Props) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -30,6 +38,9 @@ export function BuyNowCheckoutForm({
   const [shippingMethodLocal, setShippingMethodLocal] =
     useState<ShippingMethod>(DEFAULT_SHIPPING_METHOD);
   const shippingMethodSelected = shippingMethod ?? shippingMethodLocal;
+  const lastTrackedPurchase = useRef<number | null>(null);
+  const [trackingCustomer, setTrackingCustomer] =
+    useState<GTMTrackingCustomer | null>(null);
 
   const disabled = !productSlug || checkoutSku.trim() === "";
 
@@ -39,6 +50,30 @@ export function BuyNowCheckoutForm({
       window.scrollTo({ top: 0, behavior: "smooth" });
     });
   }, [successOrderNumber]);
+
+  useEffect(() => {
+    if (
+      successOrderNumber == null ||
+      !purchaseItem ||
+      purchaseValue == null ||
+      !trackingCustomer ||
+      lastTrackedPurchase.current === successOrderNumber
+    ) {
+      return;
+    }
+
+    lastTrackedPurchase.current = successOrderNumber;
+    void (async () => {
+      await trackPurchase({
+        transactionId: String(successOrderNumber),
+        value: centsToGTMValue(purchaseValue),
+        shipping: centsToGTMValue(shippingValue),
+        items: [purchaseItem],
+        customer: trackingCustomer,
+        sendCustomerAsSha256Only: true,
+      });
+    })();
+  }, [purchaseItem, purchaseValue, shippingValue, successOrderNumber, trackingCustomer]);
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -50,9 +85,9 @@ export function BuyNowCheckoutForm({
     const fd = new FormData(form);
 
     const fullName = String(fd.get("fullName") ?? "").trim();
-    const [firstNameToken, ...restNameTokens] = fullName.split(/\s+/).filter(Boolean);
+    const [firstNameToken] = fullName.split(/\s+/).filter(Boolean);
     const firstName = firstNameToken ?? "";
-    const lastName = restNameTokens.join(" ") || firstName;
+    const lastName = firstName;
     const email = String(fd.get("email") ?? "").trim();
     const phone = String(fd.get("phone") ?? "").trim();
     const address1 = String(fd.get("address1") ?? "").trim();
@@ -98,6 +133,7 @@ export function BuyNowCheckoutForm({
         error?: string;
         orderNumber?: number;
         referenceNumber?: number;
+        trackingCustomer?: GTMTrackingCustomer;
       };
 
       if (!response.ok) {
@@ -109,6 +145,18 @@ export function BuyNowCheckoutForm({
 
       if (typeof data.orderNumber === "number") {
         setSuccessOrderNumber(data.orderNumber);
+        setTrackingCustomer(
+          data.trackingCustomer ?? {
+            firstName,
+            address1,
+            city,
+            postcode: null,
+            country: "Bangladesh",
+            email,
+            phone,
+            emailHash: "",
+          },
+        );
         setSuccessReference(
           typeof data.referenceNumber === "number"
             ? data.referenceNumber
@@ -149,6 +197,7 @@ export function BuyNowCheckoutForm({
           onClick={() => {
             setSuccessOrderNumber(null);
             setSuccessReference(null);
+            setTrackingCustomer(null);
           }}
         >
           Place another order

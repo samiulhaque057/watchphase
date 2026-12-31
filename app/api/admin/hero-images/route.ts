@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { jsonResponse } from "@/lib/security-headers";
 import { revalidatePath } from "next/cache";
 import { access } from "fs/promises";
 import { z } from "zod";
@@ -14,7 +14,7 @@ const bodySchema = z.object({
 
 export async function GET() {
   const images = await getHomepageHeroImages();
-  return NextResponse.json({ images });
+  return jsonResponse({ images });
 }
 
 export async function PATCH(request: Request) {
@@ -22,12 +22,12 @@ export async function PATCH(request: Request) {
   try {
     json = await request.json();
   } catch {
-    return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+    return jsonResponse({ error: "Invalid JSON" }, { status: 400 });
   }
 
   const parsed = bodySchema.safeParse(json);
   if (!parsed.success) {
-    return NextResponse.json({ error: "Invalid payload" }, { status: 400 });
+    return jsonResponse({ error: "Invalid payload" }, { status: 400 });
   }
 
   for (const rawUrl of parsed.data.images) {
@@ -35,7 +35,7 @@ export async function PATCH(request: Request) {
     if (url.startsWith("/uploads/")) {
       const resolved = parseSafeProductUploadPublicUrl(url);
       if (!resolved) {
-        return NextResponse.json(
+        return jsonResponse(
           { error: `Invalid uploads path in hero slides: ${url}` },
           { status: 400 },
         );
@@ -43,7 +43,7 @@ export async function PATCH(request: Request) {
       try {
         await access(resolved.absoluteFsPath);
       } catch {
-        return NextResponse.json(
+        return jsonResponse(
           { error: `Hero image does not exist on disk: ${url}` },
           { status: 400 },
         );
@@ -53,6 +53,6 @@ export async function PATCH(request: Request) {
 
   const images = await saveHomepageHeroImages(parsed.data.images);
   revalidatePath("/");
-  return NextResponse.json({ ok: true, images });
+  return jsonResponse({ ok: true, images });
 }
 

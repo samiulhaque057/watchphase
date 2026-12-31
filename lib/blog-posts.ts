@@ -1,4 +1,17 @@
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+
+const homepageBlogPostSelect = {
+  slug: true,
+  title: true,
+  excerpt: true,
+  imageUrl: true,
+  publishedAt: true,
+} as const;
+
+type HomepageBlogPostRow = Prisma.BlogPostGetPayload<{
+  select: typeof homepageBlogPostSelect;
+}>;
 
 const cardDate = new Intl.DateTimeFormat("en-US", {
   month: "short",
@@ -22,18 +35,12 @@ export type HomepageBlogPost = {
 export async function getHomepageBlogPosts(
   limit = 12,
 ): Promise<HomepageBlogPost[]> {
-  const rows = await prisma.blogPost.findMany({
+  const rows: HomepageBlogPostRow[] = await prisma.blogPost.findMany({
     orderBy: [{ publishedAt: "desc" }, { createdAt: "desc" }],
     take: limit,
-    select: {
-      slug: true,
-      title: true,
-      excerpt: true,
-      imageUrl: true,
-      publishedAt: true,
-    },
+    select: homepageBlogPostSelect,
   });
-  return rows.map((row) => ({
+  return rows.map((row: HomepageBlogPostRow) => ({
     slug: row.slug,
     title: row.title,
     excerpt: row.excerpt,

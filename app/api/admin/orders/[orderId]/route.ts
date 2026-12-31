@@ -1,5 +1,5 @@
 import { OrderStatus } from "@prisma/client";
-import { NextResponse } from "next/server";
+import { jsonResponse } from "@/lib/security-headers";
 import { orderStatusPatchSchema } from "@/lib/validators/order";
 import { prisma } from "@/lib/prisma";
 
@@ -21,12 +21,12 @@ export async function PATCH(request: Request, { params }: RouteCtx) {
   try {
     json = await request.json();
   } catch {
-    return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+    return jsonResponse({ error: "Invalid JSON" }, { status: 400 });
   }
 
   const parsed = orderStatusPatchSchema.safeParse(json);
   if (!parsed.success) {
-    return NextResponse.json(
+    return jsonResponse(
       { error: "Validation failed", details: parsed.error.flatten() },
       { status: 400 },
     );
@@ -34,7 +34,7 @@ export async function PATCH(request: Request, { params }: RouteCtx) {
 
   const nextStatus = STATUS_MAP[parsed.data.status];
   if (!nextStatus) {
-    return NextResponse.json({ error: "Bad status." }, { status: 400 });
+    return jsonResponse({ error: "Bad status." }, { status: 400 });
   }
 
   try {
@@ -42,9 +42,9 @@ export async function PATCH(request: Request, { params }: RouteCtx) {
       where: { id: orderId },
       data: { status: nextStatus },
     });
-    return NextResponse.json({ ok: true });
+    return jsonResponse({ ok: true });
   } catch {
-    return NextResponse.json({ error: "Order not found." }, { status: 404 });
+    return jsonResponse({ error: "Order not found." }, { status: 404 });
   }
 }
 
@@ -54,8 +54,8 @@ export async function DELETE(_request: Request, { params }: RouteCtx) {
     await prisma.order.delete({
       where: { id: orderId },
     });
-    return NextResponse.json({ ok: true });
+    return jsonResponse({ ok: true });
   } catch {
-    return NextResponse.json({ error: "Order not found." }, { status: 404 });
+    return jsonResponse({ error: "Order not found." }, { status: 404 });
   }
 }

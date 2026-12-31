@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { jsonResponse } from "@/lib/security-headers";
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { createListingCategorySchema } from "@/lib/validators/admin-listing-category";
@@ -15,7 +15,7 @@ export async function GET() {
       _count: { select: { products: true } },
     },
   });
-  return NextResponse.json({ categories });
+  return jsonResponse({ categories });
 }
 
 export async function POST(request: Request) {
@@ -23,12 +23,12 @@ export async function POST(request: Request) {
   try {
     json = await request.json();
   } catch {
-    return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+    return jsonResponse({ error: "Invalid JSON" }, { status: 400 });
   }
 
   const parsed = createListingCategorySchema.safeParse(json);
   if (!parsed.success) {
-    return NextResponse.json(
+    return jsonResponse(
       { error: "Validation failed", details: parsed.error.flatten() },
       { status: 400 },
     );
@@ -54,10 +54,10 @@ export async function POST(request: Request) {
     });
     revalidatePath("/");
     revalidatePath(`/${category.slug}`);
-    return NextResponse.json({ category }, { status: 201 });
+    return jsonResponse({ category }, { status: 201 });
   } catch (error) {
     const message =
       error instanceof Error ? error.message : "Create category failed";
-    return NextResponse.json({ error: message }, { status: 409 });
+    return jsonResponse({ error: message }, { status: 409 });
   }
 }

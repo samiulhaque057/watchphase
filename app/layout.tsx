@@ -1,6 +1,9 @@
 import type { Metadata } from "next";
 import { Inter, Playfair_Display } from "next/font/google";
+import { Suspense } from "react";
 import "./globals.css";
+import { GTMPageViewTracker } from "@/components/analytics/gtm-page-view-tracker";
+import { GoogleTagManager } from "@/components/analytics/google-tag-manager";
 import { CartProvider } from "@/components/cart/cart-context";
 import { SiteFooter } from "@/components/layout/site-footer";
 import { SiteHeader } from "@/components/layout/site-header";
@@ -67,6 +70,10 @@ export default async function RootLayout({
         className="min-h-full flex flex-col antialiased"
         suppressHydrationWarning
       >
+        <GoogleTagManager />
+        <Suspense fallback={null}>
+          <GTMPageViewTracker />
+        </Suspense>
         <CartProvider>
           <SiteHeader
             categoryNavItems={navigationCategories}

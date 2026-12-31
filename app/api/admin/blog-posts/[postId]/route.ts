@@ -1,5 +1,5 @@
-import { Prisma } from "@prisma/client";
-import { NextResponse } from "next/server";
+import { jsonResponse } from "@/lib/security-headers";
+import { isPrismaUniqueConstraintViolation } from "@/lib/prisma-client-error";
 import { revalidatePath } from "next/cache";
 import { patchBlogPostSchema } from "@/lib/validators/admin-blog-post";
 import { prisma } from "@/lib/prisma";
@@ -15,12 +15,12 @@ export async function PATCH(request: Request, { params }: RouteCtx) {
   try {
     json = await request.json();
   } catch {
-    return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+    return jsonResponse({ error: "Invalid JSON" }, { status: 400 });
   }
 
   const parsed = patchBlogPostSchema.safeParse(json);
   if (!parsed.success) {
-    return NextResponse.json(
+    return jsonResponse(
       { error: "Validation failed", details: parsed.error.flatten() },
       { status: 400 },
     );
@@ -28,7 +28,7 @@ export async function PATCH(request: Request, { params }: RouteCtx) {
 
   const body = parsed.data;
   if (Object.keys(body).length === 0) {
-    return NextResponse.json({ error: "No fields to update." }, { status: 400 });
+    return jsonResponse({ error: "No fields to update." }, { status: 400 });
   }
 
   const existing = await prisma.blogPost.findUnique({
@@ -36,7 +36,7 @@ export async function PATCH(request: Request, { params }: RouteCtx) {
     select: { slug: true },
   });
   if (!existing) {
-    return NextResponse.json({ error: "Not found." }, { status: 404 });
+    return jsonResponse({ error: "Not found." }, { status: 404 });
   }
 
   const data: {
@@ -82,13 +82,10 @@ export async function PATCH(request: Request, { params }: RouteCtx) {
     if (post.slug !== existing.slug) {
       revalidatePath(`/blog/${post.slug}`);
     }
-    return NextResponse.json({ post });
+    return jsonResponse({ post });
   } catch (error) {
-    if (
-      error instanceof Prisma.PrismaClientKnownRequestError &&
-      error.code === "P2002"
-    ) {
-      return NextResponse.json(
+    if (isPrismaUniqueConstraintViolation(error)) {
+      return jsonResponse(
         { error: "Slug already taken." },
         { status: 409 },
       );
@@ -105,7 +102,7 @@ export async function DELETE(_request: Request, { params }: RouteCtx) {
     select: { slug: true },
   });
   if (!existing) {
-    return NextResponse.json({ error: "Not found." }, { status: 404 });
+    return jsonResponse({ error: "Not found." }, { status: 404 });
   }
 
   await prisma.blogPost.delete({
@@ -113,5 +110,5 @@ export async function DELETE(_request: Request, { params }: RouteCtx) {
   });
   revalidatePath("/");
   revalidatePath(`/blog/${existing.slug}`);
-  return NextResponse.json({ ok: true });
+  return jsonResponse({ ok: true });
 }
